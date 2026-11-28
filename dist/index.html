@@ -6,8 +6,8 @@
 <meta name="theme-color" content="#142820">
 <title>Open Deck — Free-play tabletop</title>
 <meta name="description" content="A free-play tabletop for a deck of cards.">
-<link rel="stylesheet" href="table.css?v=4">
-<script src="table.js?v=6" defer></script>
+<link rel="stylesheet" href="table.css?v=8">
+<script src="table.js?v=14" defer></script>
 </head>
 <body>
 <main id="room" aria-label="Open Deck">
@@ -25,6 +25,7 @@
     <div class="brand"><span aria-hidden="true">♠</span> Open Deck</div>
     <div class="utilities">
       <button class="icon" id="undo" aria-label="Undo last action" title="Undo last action">↶</button>
+      <button class="icon" id="reset" type="button" aria-label="Reset game" title="Reset game">↻</button>
       <button class="icon" id="help" aria-label="How to play" title="How to play">?</button>
     </div>
   </header>
@@ -34,7 +35,8 @@
       <button class="seat south" id="south"></button>
     </div>
   </section>
-  <p id="hint" class="hint">Drag empty felt to select · Alt on drop to flip</p>
+  <p id="hint" class="hint">Drag empty felt to select · <span class="mouse-hint">Alt-click or Alt-drop to flip</span><span class="touch-hint">Double-tap to flip</span></p>
+  <div id="cancel-drag" class="cancel-drag" hidden>Release here to cancel</div>
   <div id="status" class="sr-only" role="status"></div>
 </main>
 <dialog id="dialog" aria-labelledby="dialog-title"><form method="dialog">
@@ -42,11 +44,24 @@
   <div id="dialog-body"><ol>
     <li>Drag the top card of a pile into your hand to draw it. Drop a card on the other seat to pass or deal it there.</li>
     <li>Drop a card on empty felt to leave it there. Drop on another card or stack to build a pile. Use grid coordinates to refer to piles.</li>
-    <li>Drag a rectangle from empty felt. On release, overlapping cards and piles form one selected pile where you release the rectangle. Drag the highlighted pile to move it. The first card you sweep over goes on the bottom. Hold Alt as you release the rectangle to reverse the order.</li>
-    <li>Hold Alt when you drop a card or pile on the table to turn it over. A flipped pile reverses its card order. On touch screens, hold a second finger on the felt as you release the dragging finger.</li>
+    <li>Cards dragged from your hand land face-down. Hold Alt, or tap then quickly drag on touch screens, to play them face-up.</li>
+    <li>Drag a rectangle from empty felt to select cards and piles. A single card or pile stays in place. Multiple items stack where you release the rectangle. Drag the highlighted card or pile to move it. The first card you sweep over goes on the bottom. Hold Alt as you release the rectangle to reverse the order.</li>
+    <li>Alt-click a card on the table to flip it in place, including the top card of a pile. Hold Alt when you drop a card or pile to turn it over. A flipped pile reverses its card order. On touch screens, hold a second finger on the felt as you release the dragging finger.</li>
+    <li>On touch screens, double-tap a card to flip it in place, or tap and quickly drag on the second touch to flip while dragging. After drawing a selection rectangle, tap Reverse order beside the selected pile to reverse the stack without flipping its cards.</li>
     <li>Drag within your hand to reorder it. Tap a seat to switch hands on this device.</li>
+    <li>Release over the Cancel bar at the bottom of the screen to cancel a drag or selection.</li>
   </ol></div>
   <div class="dialog-actions"><button class="button primary">Got it</button></div>
 </form></dialog>
+<dialog id="reset-dialog" aria-labelledby="reset-title" aria-describedby="reset-description">
+  <form method="dialog">
+    <div class="dialog-head"><h2 id="reset-title">Reset game?</h2></div>
+    <p id="reset-description">This clears the table, both hands, and undo history, then puts a shuffled deck on the table.</p>
+    <div class="dialog-actions">
+      <button class="button simple" value="cancel" autofocus>Cancel</button>
+      <button class="button primary" value="reset">Reset game</button>
+    </div>
+  </form>
+</dialog>
 </body>
 </html>

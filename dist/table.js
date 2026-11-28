@@ -10,6 +10,7 @@ const storageKey = 'open-deck-v1';
 const seatKey = 'open-deck-seat';
 const columns = 'ABCDEF';
 const rows = 4;
+const tapInterval = 350;
 let state;
 let active = 'you';
 let history = [];
@@ -17,6 +18,7 @@ let drag = null;
 let selection = [];
 let altHeld = false;
 let suppressClick = false;
+let lastTouchTap = null;
 const flipTouches = new Set();
 
 function shuffled(cards) {
@@ -38,11 +40,9 @@ function makeDeck() {
 
 function newState() {
   const deck = shuffled(makeDeck());
-  const deal = count => deck.splice(0, count).map(card => ({ ...card, up: true }));
-  const hands = { you: deal(5), guest: deal(5) };
   return {
     piles: [{ id: 'deck', x: 42, y: 38, cards: deck }],
-    hands, loose: [], activity: ['Starter hands dealt to both seats.', 'Table opened.']
+    hands: { you: [], guest: [] }, loose: [], activity: ['Table opened.']
   };
 }
 
@@ -189,6 +189,19 @@ function switchSeat() {
 
 $('north').onclick = $('south').onclick = switchSeat;
 $('help').onclick = () => $('dialog').showModal();
+$('reset').onclick = () => $('reset-dialog').showModal();
+$('reset-dialog').addEventListener('submit', event => {
+  if (event.submitter?.value !== 'reset') return;
+  if (drag) finishDrag({ pointerId: drag.id }, true);
+  clearSelection();
+  lastTouchTap = null;
+  state = newState();
+  active = 'you';
+  history = [];
+  save();
+  render();
+  announce('Game reset. The full deck is on the table.');
+});
 $('undo').onclick = () => {
   if (!history.length) return;
   clearSelection();
@@ -228,6 +241,8 @@ function selectionDropPoint(clientX, clientY, card) {
 }
 
 function dropTarget(node) {
+  const cancel = node?.closest('#cancel-drag');
+  if (cancel) return { element: cancel, kind: 'cancel' };
   const hand = node?.closest('#hand');
   if (hand) return { element: hand, kind: 'hand', card: node.closest('[data-card-id]')?.dataset.cardId };
   const seat = node?.closest('#north');
@@ -252,29 +267,34 @@ function pileSources(pile) {
   return [...pile.cards].reverse().map(card => ({ card, pile, inHand: false }));
 }
 
-function selectPile(pile) {
-  const element = [...$('piles').querySelectorAll('.pile')].find(item => item.dataset.pileId === pile.id).querySelector('.card');
+function selectPile(pile, showReverse = false) {
+  const pileElement = [...$('piles').querySelectorAll('.pile')].find(item => item.dataset.pileId === pile.id);
+  const element = pileElement.querySelector('.card');
   element.classList.add('selected');
-  selection = [{ element, cards: pileSources(pile) }];
+  showReverse = showReverse && pile.cards.length > 1;
+  selection = [{ element, cards: pileSources(pile), showReverse }];
+  if (!showReverse) return;
+
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'reverse-order';
+  button.classList.toggle('on-left', pile.x > 50);
+  button.textContent = 'Reverse order';
+  button.onclick = () => {
+    const focused = document.activeElement === button;
+    change('Pile order reversed.', () => { pile.cards.reverse(); });
+    selectPile(pile, true);
+    if (focused) selection[0].element.parentElement.querySelector('.reverse-order').focus();
+  };
+  pileElement.append(button);
 }
 
-function stackSelection(point, reverse) {
-  if (!selection.length) return;
+function stackSelection(point, reverse, showReverse) {
   const sources = selection.flatMap(object => object.cards);
   const message = cardCount(sources.length) + ' stacked and selected.';
-  const originalPile = selection.length === 1 ? sources[0].pile : null;
 
-  if (originalPile) {
-    change(message, () => {
-      Object.assign(originalPile, point);
-      if (reverse) originalPile.cards.reverse();
-    });
-    selectPile(originalPile);
-    return;
-  }
-
-  const cards = sources.map(({ card }) => ({
-    id: card.id, rank: card.rank, suit: card.suit, up: card.up
+  const cards = sources.map(({ card, inHand }) => ({
+    id: card.id, rank: card.rank, suit: card.suit, up: !inHand && card.up
   }));
   if (!reverse) cards.reverse();
   const pile = { id: crypto.randomUUID(), ...point, cards };
@@ -283,7 +303,21 @@ function stackSelection(point, reverse) {
     state.piles = state.piles.filter(item => item.cards.length);
     state.piles.push(pile);
   });
-  selectPile(pile);
+  selectPile(pile, showReverse);
+}
+
+function flipCard(card) {
+  change('Flipped the card.', () => { card.up = !card.up; });
+}
+
+function flipTableCard(card, pile) {
+  const selected = pile && selection.find(item => item.cards[0]?.pile === pile);
+  flipCard(card);
+  if (selected) selectPile(pile, selected.showReverse);
+}
+
+function faceUpOnTable({ card, inHand }, flip) {
+  return inHand ? Boolean(flip) : card.up !== Boolean(flip);
 }
 
 function moveCards(sources, destination, point, flip) {
@@ -292,7 +326,7 @@ function moveCards(sources, destination, point, flip) {
   const pile = state.piles.find(item => item.id === destination.id);
   const loose = state.loose.find(card => card.id === destination.id);
   if (single && (loose?.id === single.card.id || (pile && pile === single.pile))) {
-    if (flip) change('Flipped the card.', () => { single.card.up = !single.card.up; });
+    if (flip) flipCard(single.card);
     return;
   }
 
@@ -300,9 +334,9 @@ function moveCards(sources, destination, point, flip) {
   const hand = state.hands[active];
   const targetIndex = hand.findIndex(card => card.id === destination.card);
   if (recipient === active && sources.every(source => source.inHand) && (ids.has(destination.card) || (single && targetIndex < 0))) return;
-  const cards = sources.map(({ card, inHand }) => ({
-    id: card.id, rank: card.rank, suit: card.suit,
-    up: recipient ? true : (inHand || card.up) !== flip
+  const cards = sources.map(source => ({
+    id: source.card.id, rank: source.card.rank, suit: source.card.suit,
+    up: recipient ? true : faceUpOnTable(source, flip)
   }));
   // Selections are bottom-first. Turning a stack over makes its bottom card the new top.
   const stack = flip ? cards : [...cards].reverse();
@@ -344,7 +378,10 @@ function tableObjects() {
 }
 
 function clearSelection() {
-  for (const { element } of selection) element.classList.remove('selected');
+  for (const { element, showReverse } of selection) {
+    element.classList.remove('selected');
+    if (showReverse) element.parentElement?.querySelector('.reverse-order')?.remove();
+  }
   selection = [];
 }
 
@@ -392,8 +429,9 @@ function updateGhost(flip) {
     updateMarquee(drag.endX, drag.endY, flip);
     return;
   }
-  const { card, inHand } = flip ? drag.sources[0] : drag.sources.at(-1);
-  const visible = (inHand || card.up) !== flip;
+  const source = flip ? drag.sources[0] : drag.sources.at(-1);
+  const { card } = source;
+  const visible = faceUpOnTable(source, flip);
   drag.ghost.className = cardStyle(card, visible) + ' drag-ghost';
   drag.ghost.classList.toggle('stack-ghost', drag.sources.length > 1);
   drag.ghost.innerHTML = cardFace(card, visible);
@@ -406,6 +444,10 @@ function updateGhost(flip) {
 }
 
 $('room').addEventListener('pointerdown', event => {
+  if (event.target.closest('.reverse-order')) {
+    lastTouchTap = null;
+    return;
+  }
   if (event.pointerType === 'touch' && !event.isPrimary && drag && $('board').contains(event.target)) {
     flipTouches.add(event.pointerId);
     if (drag.ghost) updateGhost(true);
@@ -413,7 +455,10 @@ $('room').addEventListener('pointerdown', event => {
   }
   if (!event.isPrimary || event.button !== 0 || drag) return;
   const object = event.target.closest('[data-card-id], [data-pile-id]');
-  const origin = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  const firstTap = lastTouchTap;
+  lastTouchTap = null;
+  const touch = event.pointerType === 'touch';
+  const origin = { id: event.pointerId, x: event.clientX, y: event.clientY, touch, startedAt: event.timeStamp };
   if (!object) {
     if (!event.target.closest('#board, #hand-cards') || event.target.closest('button')) return;
     clearSelection();
@@ -422,54 +467,88 @@ $('room').addEventListener('pointerdown', event => {
   }
   const pileElement = object.closest('[data-pile-id]');
   const cardElement = pileElement?.querySelector('.card') ?? object;
-  const selected = selection.some(item => item.element === cardElement);
-  if (selected) {
-    drag = { ...origin, sources: selection.flatMap(item => item.cards) };
-    return;
-  }
-  clearSelection();
   const pile = state.piles.find(item => item.id === pileElement?.dataset.pileId);
   const inHand = object.closest('#hand') !== null;
   const card = pile?.cards[0] ?? (inHand ? state.hands[active] : state.loose).find(item => item.id === object.dataset.cardId);
-  if (card) drag = { ...origin, sources: [{ card, pile, inHand }] };
+  if (!card) return;
+  const tappedCard = { card, pile, inHand };
+  const touchFlip = touch && firstTap?.card === card && event.timeStamp - firstTap.time <= tapInterval;
+  const selected = selection.some(item => item.element === cardElement);
+  if (!selected) clearSelection();
+  const sourceElements = selected ? selection.map(item => item.element) : pile ? [] : [cardElement];
+  drag = { ...origin, touchFlip, tappedCard,
+    sources: selected ? selection.flatMap(item => item.cards) : [tappedCard],
+    sourceElements };
+});
+
+function shouldFlip(event) {
+  return drag.touchFlip || event.altKey || altHeld || flipTouches.size > 0;
+}
+
+for (const type of ['selectstart', 'dragstart']) {
+  document.addEventListener(type, event => event.preventDefault(), true);
+}
+document.addEventListener('contextmenu', event => {
+  if (drag || event.target.closest('#board, #hand-cards')) event.preventDefault();
 });
 
 document.addEventListener('pointermove', event => {
   if (event.pointerId !== drag?.id) return;
   if (!drag.ghost && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 7) return;
+  event.preventDefault();
   if (!drag.ghost) {
     drag.ghost = document.createElement('div');
     drag.ghost.setAttribute('aria-hidden', 'true');
     drag.ghost.className = drag.marquee ? 'selection-area' : 'drag-ghost';
     $('room').append(drag.ghost);
-    if (!drag.marquee) $('room').classList.add('dragging');
+    $('cancel-drag').hidden = false;
+    if (!drag.marquee) {
+      $('room').classList.add('dragging');
+      for (const element of drag.sourceElements) element.classList.add('drag-source');
+    }
   }
   drag.endX = event.clientX;
   drag.endY = event.clientY;
-  updateGhost(event.altKey || altHeld || flipTouches.size > 0);
+  updateGhost(shouldFlip(event));
+  drag.target?.classList.remove('drop-target');
+  const target = dropTarget(document.elementFromPoint(event.clientX, event.clientY));
+  drag.target = (drag.marquee ? target?.kind === 'cancel' : target?.kind !== 'felt') ? target?.element : null;
+  drag.target?.classList.add('drop-target');
   if (drag.marquee) return;
   const room = $('room').getBoundingClientRect();
   drag.ghost.style.left = event.clientX - room.left + 'px';
   drag.ghost.style.top = event.clientY - room.top + 'px';
-  drag.target?.classList.remove('drop-target');
-  const target = dropTarget(document.elementFromPoint(event.clientX, event.clientY));
-  drag.target = target?.kind !== 'felt' ? target?.element : null;
-  drag.target?.classList.add('drop-target');
 });
 
 function finishDrag(event, cancelled) {
-  if (flipTouches.delete(event.pointerId) && drag?.ghost) updateGhost(altHeld || flipTouches.size > 0);
+  if (flipTouches.delete(event.pointerId) && drag?.ghost) updateGhost(shouldFlip(event));
   if (event.pointerId !== drag?.id) return;
   const current = drag;
-  const flip = event.altKey || altHeld || flipTouches.size > 0;
+  const flip = shouldFlip(event);
+  const target = current.ghost && !cancelled
+    ? dropTarget(document.elementFromPoint(event.clientX, event.clientY))
+    : null;
+  const releasedOnCancel = target?.kind === 'cancel';
   flipTouches.clear();
-  if (current.marquee && current.ghost && !cancelled) {
+  if (current.marquee && current.ghost && !cancelled && !releasedOnCancel) {
     updateMarquee(event.clientX, event.clientY, flip);
   }
   drag = null;
-  if (!current.ghost) return;
+  if (!current.ghost) {
+    const tapped = current.tappedCard;
+    if (cancelled || !current.touch || !tapped || event.timeStamp - current.startedAt > tapInterval ||
+        Math.hypot(event.clientX - current.x, event.clientY - current.y) >= 7) return;
+    if (current.touchFlip) {
+      if (!tapped.inHand) flipTableCard(tapped.card, tapped.pile);
+    } else {
+      lastTouchTap = { card: tapped.card, time: event.timeStamp };
+    }
+    return;
+  }
   current.ghost.remove();
+  for (const element of current.sourceElements ?? []) element.classList.remove('drag-source');
   current.target?.classList.remove('drop-target');
+  $('cancel-drag').hidden = true;
   $('room').classList.remove('dragging');
   if (cancelled) {
     if (current.marquee) clearSelection();
@@ -477,13 +556,23 @@ function finishDrag(event, cancelled) {
   }
   suppressClick = true;
   setTimeout(() => { suppressClick = false; }, 0);
+  if (releasedOnCancel) {
+    if (current.marquee) clearSelection();
+    announce('Drag cancelled.');
+    return;
+  }
   if (current.marquee) {
-    if (selection.length) {
-      stackSelection(selectionDropPoint(event.clientX, event.clientY, selection[0].element), flip);
+    if (selection.length === 1) {
+      const { pile } = selection[0].cards[0];
+      if (pile && flip && pile.cards.length > 1) {
+        change('Pile order reversed.', () => { pile.cards.reverse(); });
+      }
+      if (pile) selectPile(pile, current.touch);
+    } else if (selection.length > 1) {
+      stackSelection(selectionDropPoint(event.clientX, event.clientY, selection[0].element), flip, current.touch);
     }
     return;
   }
-  const target = dropTarget(document.elementFromPoint(event.clientX, event.clientY));
   if (!target) return;
   clearSelection();
   moveCards(current.sources, target, tablePoint(event.clientX, event.clientY), flip);
@@ -492,9 +581,20 @@ function finishDrag(event, cancelled) {
 document.addEventListener('pointerup', event => finishDrag(event, false));
 document.addEventListener('pointercancel', event => finishDrag(event, true));
 document.addEventListener('click', event => {
-  if (!suppressClick) return;
-  event.stopImmediatePropagation();
+  if (suppressClick) {
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    return;
+  }
+  if (!event.altKey) return;
+  const element = event.target.closest('#board [data-card-id]');
+  if (!element) return;
+  const pileElement = element.closest('[data-pile-id]');
+  const pile = state.piles.find(item => item.id === pileElement?.dataset.pileId);
+  const card = pile?.cards[0] ?? state.loose.find(item => item.id === element.dataset.cardId);
+  if (!card) return;
   event.preventDefault();
+  flipTableCard(card, pile);
 }, true);
 for (const type of ['keydown', 'keyup']) {
   document.addEventListener(type, event => {
@@ -503,11 +603,12 @@ for (const type of ['keydown', 'keyup']) {
     altHeld = type === 'keydown';
     if (!drag) return;
     event.preventDefault();
-    if (drag.ghost) updateGhost(altHeld || flipTouches.size > 0);
+    if (drag.ghost) updateGhost(shouldFlip(event));
   });
 }
 window.addEventListener('blur', () => {
   altHeld = false;
+  lastTouchTap = null;
   if (drag) finishDrag({ pointerId: drag.id }, true);
 });
 

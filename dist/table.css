@@ -9,13 +9,19 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; background: #101610; color: var(--cream); }
+body {
+  margin: 0;
+  background: #101610;
+  color: var(--cream);
+  -webkit-user-select: none;
+  user-select: none;
+}
 button, input, select { font: inherit; }
 button { color: inherit; cursor: pointer; }
 button:disabled { opacity: .37; cursor: default; }
 button:focus-visible, #board:focus-visible { outline: 2px solid #ffd586; outline-offset: 4px; }
 h2, p { margin: 0; }
-#room { height: 100vh; height: 100dvh; min-height: 510px; position: relative; isolation: isolate; overflow: hidden; }
+#room { height: 100vh; height: 100dvh; min-height: 510px; position: relative; isolation: isolate; overflow: hidden; -webkit-touch-callout: none; }
 .rail {
   position: absolute;
   inset: 54px max(-110px, calc((100vw - 1510px) / 2)) -104px;
@@ -73,7 +79,6 @@ h2, p { margin: 0; }
   box-shadow: 0 2px 0 #b8aa8a, 0 6px 10px #081c16a3;
   cursor: grab;
   padding: 0;
-  user-select: none;
   touch-action: none;
 }
 .card.red { color: #a32326; }
@@ -106,6 +111,22 @@ h2, p { margin: 0; }
 .button.simple { background: none; }
 .drag-ghost { position: absolute; z-index: 30; transform: translate(-50%, -50%) rotate(-5deg); pointer-events: none; box-shadow: 5px 12px 22px #071710b3; }
 .dragging, .dragging * { cursor: grabbing !important; }
+.card.drag-source { opacity: .38; }
+.cancel-drag {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 40;
+  min-height: 54px;
+  display: grid;
+  place-items: center;
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 2px solid #efa993;
+  background: #542b25;
+  color: #fff4e8;
+  font-weight: 700;
+  text-align: center;
+}
+.cancel-drag.drop-target { background: #873c30; border-color: #ffd7b8; }
 dialog { width: min(420px, calc(100% - 24px)); border: 1px solid #d3b47796; border-radius: 14px; background: #142c22; color: var(--cream); padding: 17px; box-shadow: 0 12px 55px #000a; }
 dialog::backdrop { background: #0a160fba; }
 .dialog-head, .dialog-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -154,6 +175,27 @@ dialog::backdrop { background: #0a160fba; }
   height: var(--card-h);
 }
 .pile .card { transform: rotate(-2deg); }
+.reverse-order {
+  position: absolute;
+  left: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--gold);
+  border-radius: 9px;
+  background: #10261f;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.reverse-order.on-left { right: calc(100% + 8px); left: auto; }
+.reverse-order:focus-visible { outline: 2px solid #ffd586; outline-offset: 2px; }
+.dragging .reverse-order { visibility: hidden; }
+.touch-hint { display: none; }
+@media (pointer: coarse) {
+  .mouse-hint { display: none; }
+  .touch-hint { display: inline; }
+}
 .pile-label {
   display: block;
   width: max-content;
@@ -166,7 +208,6 @@ dialog::backdrop { background: #0a160fba; }
   font-size: 13px;
   text-shadow: 0 1px 4px #091711;
   cursor: grab;
-  user-select: none;
 }
 .pile.drop-target .card, .loose-card.drop-target { outline: 2px solid #f5d38b; outline-offset: 4px; }
 .stack-ghost { box-shadow: 3px 5px 0 #9d8666, 6px 9px 0 #544332, 7px 13px 16px #081c1680; }

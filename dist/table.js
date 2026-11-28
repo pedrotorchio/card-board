@@ -1,0 +1,502 @@
+'use strict';
+
+const $ = id => document.getElementById(id);
+const players = [{ id: 'you', name: 'You', initial: 'Y' }, { id: 'guest', name: 'Guest seat', initial: 'G' }];
+const playerName = id => players.find(player => player.id === id).name;
+const suits = ['♠', '♥', '♣', '♦'];
+const ranks = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+const suitNames = ['spades', 'hearts', 'clubs', 'diamonds'];
+const storageKey = 'open-deck-v1';
+const seatKey = 'open-deck-seat';
+const columns = 'ABCDEF';
+const rows = 4;
+let state;
+let active = 'you';
+let history = [];
+let drag = null;
+let selection = [];
+let altHeld = false;
+let suppressClick = false;
+const flipTouches = new Set();
+
+function shuffled(cards) {
+  const result = [...cards];
+  for (let index = result.length - 1; index > 0; index--) {
+    const other = Math.floor(Math.random() * (index + 1));
+    [result[index], result[other]] = [result[other], result[index]];
+  }
+  return result;
+}
+
+function makeCard(rank, suit) {
+  return { id: crypto.randomUUID(), rank, suit, up: false };
+}
+
+function makeDeck() {
+  return suits.flatMap(suit => ranks.map(rank => makeCard(rank, suit)));
+}
+
+function newState() {
+  const deck = shuffled(makeDeck());
+  const deal = count => deck.splice(0, count).map(card => ({ ...card, up: true }));
+  const hands = { you: deal(5), guest: deal(5) };
+  return {
+    piles: [{ id: 'deck', x: 42, y: 38, cards: deck }],
+    hands, loose: [], activity: ['Starter hands dealt to both seats.', 'Table opened.']
+  };
+}
+
+try {
+  state = JSON.parse(localStorage.getItem(storageKey));
+  if (localStorage.getItem(seatKey) === 'guest') active = 'guest';
+} catch {}
+state ??= newState();
+state.piles = state.piles.filter(pile => pile.cards.length).map(({ id, cards, x, y }, index) => ({
+  id, cards, x: x ?? 42 + (index % 4) * 12, y: y ?? 38 + Math.floor(index / 4) * 15
+}));
+
+function save() {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(state));
+    localStorage.setItem(seatKey, active);
+  } catch {}
+}
+
+function announce(message) { $('status').textContent = message; }
+
+function change(message, mutate) {
+  history.push(structuredClone(state));
+  if (history.length > 25) history.shift();
+  mutate();
+  state.activity = [message, ...state.activity].slice(0, 12);
+  save();
+  render();
+  announce(message);
+}
+
+function otherSeat() { return active === 'you' ? 'guest' : 'you'; }
+function cardCount(count) { return count + (count === 1 ? ' card' : ' cards'); }
+
+function cardFace(card, visible) {
+  const rank = card.rank;
+  const suit = card.suit;
+  if (!visible) return '<span class="symbol" aria-hidden="true">✦</span>';
+  const corner = '<span>' + rank + '</span><span>' + suit + '</span>';
+  return '<span class="corner" aria-hidden="true">' + corner + '</span><span class="symbol" aria-hidden="true">' + suit + '</span><span class="corner end" aria-hidden="true">' + corner + '</span>';
+}
+
+function cardStyle(card, visible) {
+  if (!visible) return 'card back';
+  return 'card' + (['♥', '♦'].includes(card.suit) ? ' red' : '');
+}
+
+function cardName(card, visible) {
+  if (!visible) return 'Face-down card';
+  if (card.rank === '★') return 'Joker';
+  return card.rank + ' of ' + suitNames[suits.indexOf(card.suit)];
+}
+
+function clamp(value, minimum, maximum) {
+  return Math.max(minimum, Math.min(maximum, value));
+}
+
+function cellName({ x, y }) {
+  const column = clamp(Math.floor((x - 10) / 80 * columns.length), 0, columns.length - 1);
+  const row = clamp(Math.floor((y - 16) / 64 * rows), 0, rows - 1);
+  return columns[column] + (row + 1);
+}
+
+function renderCard(card, location, index = 0, handSize = 0) {
+  const inHand = location === 'hand';
+  const visible = inHand || card.up;
+  const element = document.createElement('div');
+  element.className = cardStyle(card, visible) + (location === 'felt' ? ' loose-card' : '');
+  element.dataset.cardId = card.id;
+  element.setAttribute('role', 'img');
+  element.setAttribute('aria-label', cardName(card, visible));
+  element.innerHTML = cardFace(card, visible);
+  if (inHand) {
+    const fan = clamp((index - (handSize - 1) / 2) * 3, -10, 10);
+    element.style.setProperty('--fan', fan + 'deg');
+    element.style.setProperty('--dip', Math.abs(fan) * .75 + 'px');
+  } else if (location === 'felt') {
+    element.style.left = card.x + '%';
+    element.style.top = card.y + '%';
+    element.style.setProperty('--tilt', (index % 3 - 1) * 3 + 'deg');
+  }
+  return element;
+}
+
+function renderPile(pile) {
+  const element = document.createElement('div');
+  const top = renderCard(pile.cards[0], 'pile');
+  top.classList.toggle('stack', pile.cards.length > 1);
+  element.className = 'pile';
+  element.dataset.pileId = pile.id;
+  element.setAttribute('role', 'group');
+  element.setAttribute('aria-label', 'Pile ' + cellName(pile) + ', ' + cardCount(pile.cards.length));
+  element.style.left = pile.x + '%';
+  element.style.top = pile.y + '%';
+  const label = document.createElement('span');
+  label.className = 'pile-label';
+  label.textContent = cellName(pile) + ' · ' + pile.cards.length;
+  label.title = 'Draw a selection rectangle around the pile to move it whole';
+  element.append(top, label);
+  return element;
+}
+
+function render() {
+  const hand = state.hands[active];
+  const other = otherSeat();
+  for (const [position, player] of [['south', active], ['north', other]]) {
+    const seat = players.find(item => item.id === player);
+    const count = cardCount(state.hands[player].length);
+    $(position).innerHTML = '<span class="avatar" aria-hidden="true">' + seat.initial + '</span>' + seat.name + '<small>' + count + '</small>';
+    $(position).setAttribute('aria-label', seat.name + ', ' + count + '. Switch seats');
+  }
+  $('piles').replaceChildren(...state.piles.map(renderPile));
+  $('loose').replaceChildren(...state.loose.map((card, index) => renderCard(card, 'felt', index)));
+  const handCards = $('hand-cards');
+  const scroll = handCards.scrollLeft;
+  handCards.replaceChildren(...hand.map((card, index) => renderCard(card, 'hand', index, hand.length)));
+  handCards.scrollLeft = scroll;
+  if (!hand.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-hand';
+    empty.textContent = 'Drop cards here';
+    handCards.append(empty);
+  }
+  $('undo').disabled = !history.length;
+}
+
+function renderGrid() {
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns.length; column++) {
+      const cell = document.createElement('span');
+      cell.textContent = columns[column] + (row + 1);
+      $('grid').append(cell);
+    }
+  }
+}
+
+function switchSeat() {
+  clearSelection();
+  active = otherSeat();
+  save();
+  render();
+  announce('Switched to ' + playerName(active));
+}
+
+$('north').onclick = $('south').onclick = switchSeat;
+$('help').onclick = () => $('dialog').showModal();
+$('undo').onclick = () => {
+  if (!history.length) return;
+  clearSelection();
+  state = history.pop();
+  save();
+  render();
+  announce('Last action undone');
+};
+
+function tablePoint(clientX, clientY) {
+  const board = $('board').getBoundingClientRect();
+  const room = $('room').getBoundingClientRect();
+  const width = parseFloat(getComputedStyle($('grid')).getPropertyValue('--drop-margin'));
+  return {
+    x: clamp((clientX - board.left) / board.width * 100, Math.max(10, (room.left + width - board.left) / board.width * 100), Math.min(90, (room.right - width - board.left) / board.width * 100)),
+    y: clamp((clientY - board.top) / board.height * 100, 16, 79)
+  };
+}
+
+function dropTarget(node) {
+  const hand = node?.closest('#hand');
+  if (hand) return { element: hand, kind: 'hand', card: node.closest('[data-card-id]')?.dataset.cardId };
+  const seat = node?.closest('#north');
+  if (seat) return { element: seat, kind: 'guest' };
+  const pile = node?.closest('[data-pile-id]');
+  if (pile) return { element: pile, kind: 'pile', id: pile.dataset.pileId };
+  const card = node?.closest('#loose [data-card-id]');
+  if (card) return { element: card, kind: 'card', id: card.dataset.cardId };
+  const felt = node?.closest('#board');
+  if (felt) return { element: felt, kind: 'felt' };
+}
+
+function removeSources(sources, ids) {
+  state.hands[active] = state.hands[active].filter(card => !ids.has(card.id));
+  state.loose = state.loose.filter(card => !ids.has(card.id));
+  for (const pile of new Set(sources.map(source => source.pile).filter(Boolean))) {
+    pile.cards = pile.cards.filter(card => !ids.has(card.id));
+  }
+}
+
+function pileSources(pile) {
+  return [...pile.cards].reverse().map(card => ({ card, pile, inHand: false }));
+}
+
+function selectPile(pile) {
+  const element = [...$('piles').querySelectorAll('.pile')].find(item => item.dataset.pileId === pile.id).querySelector('.card');
+  element.classList.add('selected');
+  selection = [{ element, cards: pileSources(pile) }];
+}
+
+function stackSelection(point, reverse) {
+  if (!selection.length) return;
+  const sources = selection.flatMap(object => object.cards);
+  const firstOnFelt = sources.find(source => !source.inHand);
+  const anchor = firstOnFelt?.pile ?? firstOnFelt?.card ?? point;
+  const message = cardCount(sources.length) + ' stacked and selected.';
+  const originalPile = selection.length === 1 ? sources[0].pile : null;
+
+  if (originalPile) {
+    if (reverse && sources.length > 1) {
+      change('Pile order reversed.', () => { originalPile.cards.reverse(); });
+    }
+    selectPile(originalPile);
+    announce(message);
+    return;
+  }
+
+  const cards = sources.map(({ card }) => ({
+    id: card.id, rank: card.rank, suit: card.suit, up: card.up
+  }));
+  if (!reverse) cards.reverse();
+  const pile = { id: crypto.randomUUID(), x: anchor.x, y: anchor.y, cards };
+  change(message, () => {
+    removeSources(sources, new Set(cards.map(card => card.id)));
+    state.piles = state.piles.filter(item => item.cards.length);
+    state.piles.push(pile);
+  });
+  selectPile(pile);
+}
+
+function moveCards(sources, destination, point, flip) {
+  const ids = new Set(sources.map(source => source.card.id));
+  const single = sources.length === 1 ? sources[0] : null;
+  const pile = state.piles.find(item => item.id === destination.id);
+  const loose = state.loose.find(card => card.id === destination.id);
+  if (single && (loose?.id === single.card.id || (pile && pile === single.pile))) {
+    if (flip) change('Flipped the card.', () => { single.card.up = !single.card.up; });
+    return;
+  }
+
+  const recipient = destination.kind === 'hand' ? active : destination.kind === 'guest' ? otherSeat() : null;
+  const hand = state.hands[active];
+  const targetIndex = hand.findIndex(card => card.id === destination.card);
+  if (recipient === active && sources.every(source => source.inHand) && (ids.has(destination.card) || (single && targetIndex < 0))) return;
+  const cards = sources.map(({ card, inHand }) => ({
+    id: card.id, rank: card.rank, suit: card.suit,
+    up: recipient ? true : (inHand || card.up) !== flip
+  }));
+  // Selections are bottom-first. Table piles are stored top-first.
+  const stack = [...cards].reverse();
+  change(recipient ? 'Moved ' + cardCount(cards.length) + ' to ' + playerName(recipient) + '.' : 'Placed ' + cardCount(cards.length) + ' on the table.', () => {
+    removeSources(sources, ids);
+
+    if (recipient) {
+      const targetHand = state.hands[recipient];
+      let insertAt = targetHand.length;
+      if (recipient === active && targetIndex >= 0 && !ids.has(destination.card)) {
+        insertAt = single?.inHand ? targetIndex : targetHand.findIndex(card => card.id === destination.card);
+      }
+      targetHand.splice(insertAt, 0, ...cards);
+    } else if (pile) {
+      pile.cards.unshift(...stack);
+    } else if (loose && !ids.has(loose.id)) {
+      const { x, y, ...bottom } = loose;
+      state.loose = state.loose.filter(card => card !== loose);
+      state.piles.push({ id: crypto.randomUUID(), x, y, cards: [...stack, bottom] });
+    } else if (single) {
+      state.loose.push({ ...cards[0], ...point });
+    } else {
+      state.piles.push({ id: crypto.randomUUID(), ...point, cards: stack });
+    }
+    state.piles = state.piles.filter(item => item.cards.length);
+  });
+}
+
+function tableObjects() {
+  const objects = new Map();
+  for (const card of state.loose) objects.set(card.id, { cards: [{ card, inHand: false }] });
+  for (const card of state.hands[active]) objects.set(card.id, { cards: [{ card, inHand: true }] });
+  for (const pile of state.piles) {
+    objects.set(pile.cards[0].id, { cards: pileSources(pile) });
+  }
+  return [...document.querySelectorAll('#piles .card, #loose .card, #hand-cards .card')].map(element => ({
+    element, ...objects.get(element.dataset.cardId)
+  }));
+}
+
+function clearSelection() {
+  for (const { element } of selection) element.classList.remove('selected');
+  selection = [];
+}
+
+function selectionBounds(x, y, endX, endY) {
+  return { left: Math.min(x, endX), top: Math.min(y, endY), right: Math.max(x, endX), bottom: Math.max(y, endY) };
+}
+
+function updateMarquee(endX, endY, flip) {
+  const { left, top, right, bottom } = selectionBounds(drag.x, drag.y, endX, endY);
+  const room = $('room').getBoundingClientRect();
+  Object.assign(drag.ghost.style, {
+    left: left - room.left + 'px', top: top - room.top + 'px',
+    width: right - left + 'px', height: bottom - top + 'px'
+  });
+  drag.ghost.classList.toggle('reverse', flip);
+  const hand = $('hand-cards').getBoundingClientRect();
+  const inside = drag.objects.flatMap(object => {
+    const rect = object.element.getBoundingClientRect();
+    const clip = object.cards[0].inHand ? hand : room;
+    const visible = {
+      left: Math.max(rect.left, clip.left),
+      top: Math.max(rect.top, clip.top),
+      right: Math.min(rect.right, clip.right),
+      bottom: Math.min(rect.bottom, clip.bottom)
+    };
+    if (Math.max(left, visible.left) >= Math.min(right, visible.right) ||
+        Math.max(top, visible.top) >= Math.min(bottom, visible.bottom)) return [];
+
+    // Order by when the expanding rectangle first touches the visible card.
+    const x = clamp(drag.x, visible.left, visible.right);
+    const y = clamp(drag.y, visible.top, visible.bottom);
+    const order = Math.max(Math.abs(x - drag.x) / (right - left || 1), Math.abs(y - drag.y) / (bottom - top || 1));
+    return [{ object, order }];
+  });
+  const included = new Set(inside.map(item => item.object));
+  drag.entered = drag.entered.filter(object => included.has(object));
+  const previous = new Set(drag.entered);
+  drag.entered.push(...inside.sort((a, b) => a.order - b.order).map(item => item.object).filter(object => !previous.has(object)));
+  for (const object of drag.objects) object.element.classList.toggle('selected', included.has(object));
+  selection = drag.entered;
+}
+
+function updateGhost(flip) {
+  if (drag.marquee) {
+    updateMarquee(drag.endX, drag.endY, flip);
+    return;
+  }
+  const { card, inHand } = drag.sources.at(-1);
+  const visible = (inHand || card.up) !== flip;
+  drag.ghost.className = cardStyle(card, visible) + ' drag-ghost';
+  drag.ghost.classList.toggle('stack-ghost', drag.sources.length > 1);
+  drag.ghost.innerHTML = cardFace(card, visible);
+  if (drag.sources.length > 1) {
+    const count = document.createElement('span');
+    count.className = 'drag-count';
+    count.textContent = drag.sources.length;
+    drag.ghost.append(count);
+  }
+}
+
+$('room').addEventListener('pointerdown', event => {
+  if (event.pointerType === 'touch' && !event.isPrimary && drag && $('board').contains(event.target)) {
+    flipTouches.add(event.pointerId);
+    if (drag.ghost) updateGhost(true);
+    return;
+  }
+  if (!event.isPrimary || event.button !== 0 || drag) return;
+  const object = event.target.closest('[data-card-id], [data-pile-id]');
+  const origin = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  if (!object) {
+    if (!event.target.closest('#board, #hand-cards') || event.target.closest('button')) return;
+    clearSelection();
+    drag = { ...origin, marquee: true, objects: tableObjects(), entered: [] };
+    return;
+  }
+  const pileElement = object.closest('[data-pile-id]');
+  const cardElement = pileElement?.querySelector('.card') ?? object;
+  const selected = selection.some(item => item.element === cardElement);
+  if (selected) {
+    drag = { ...origin, sources: selection.flatMap(item => item.cards) };
+    return;
+  }
+  clearSelection();
+  const pile = state.piles.find(item => item.id === pileElement?.dataset.pileId);
+  const inHand = object.closest('#hand') !== null;
+  const card = pile?.cards[0] ?? (inHand ? state.hands[active] : state.loose).find(item => item.id === object.dataset.cardId);
+  if (card) drag = { ...origin, sources: [{ card, pile, inHand }] };
+});
+
+document.addEventListener('pointermove', event => {
+  if (event.pointerId !== drag?.id) return;
+  if (!drag.ghost && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 7) return;
+  if (!drag.ghost) {
+    drag.ghost = document.createElement('div');
+    drag.ghost.setAttribute('aria-hidden', 'true');
+    drag.ghost.className = drag.marquee ? 'selection-area' : 'drag-ghost';
+    $('room').append(drag.ghost);
+    if (!drag.marquee) $('room').classList.add('dragging');
+  }
+  drag.endX = event.clientX;
+  drag.endY = event.clientY;
+  updateGhost(event.altKey || altHeld || flipTouches.size > 0);
+  if (drag.marquee) return;
+  const room = $('room').getBoundingClientRect();
+  drag.ghost.style.left = event.clientX - room.left + 'px';
+  drag.ghost.style.top = event.clientY - room.top + 'px';
+  drag.target?.classList.remove('drop-target');
+  const target = dropTarget(document.elementFromPoint(event.clientX, event.clientY));
+  drag.target = target?.kind !== 'felt' ? target?.element : null;
+  drag.target?.classList.add('drop-target');
+});
+
+function finishDrag(event, cancelled) {
+  if (flipTouches.delete(event.pointerId) && drag?.ghost) updateGhost(altHeld || flipTouches.size > 0);
+  if (event.pointerId !== drag?.id) return;
+  const current = drag;
+  const flip = event.altKey || altHeld || flipTouches.size > 0;
+  flipTouches.clear();
+  if (current.marquee && current.ghost && !cancelled) {
+    updateMarquee(event.clientX, event.clientY, flip);
+  }
+  drag = null;
+  if (!current.ghost) return;
+  current.ghost.remove();
+  current.target?.classList.remove('drop-target');
+  $('room').classList.remove('dragging');
+  if (cancelled) {
+    if (current.marquee) clearSelection();
+    return;
+  }
+  suppressClick = true;
+  setTimeout(() => { suppressClick = false; }, 0);
+  if (current.marquee) {
+    if (selection.length) {
+      const handTop = $('hand').getBoundingClientRect().top;
+      const cardHalfHeight = selection[0].element.offsetHeight / 2;
+      const y = Math.min(event.clientY, handTop - cardHalfHeight - 6);
+      stackSelection(tablePoint(event.clientX, y), flip);
+    }
+    return;
+  }
+  const target = dropTarget(document.elementFromPoint(event.clientX, event.clientY));
+  if (!target) return;
+  clearSelection();
+  moveCards(current.sources, target, tablePoint(event.clientX, event.clientY), flip);
+}
+
+document.addEventListener('pointerup', event => finishDrag(event, false));
+document.addEventListener('pointercancel', event => finishDrag(event, true));
+document.addEventListener('click', event => {
+  if (!suppressClick) return;
+  event.stopImmediatePropagation();
+  event.preventDefault();
+}, true);
+for (const type of ['keydown', 'keyup']) {
+  document.addEventListener(type, event => {
+    if (event.key === 'Escape' && type === 'keydown' && !drag) clearSelection();
+    if (event.key !== 'Alt') return;
+    altHeld = type === 'keydown';
+    if (!drag) return;
+    event.preventDefault();
+    if (drag.ghost) updateGhost(altHeld || flipTouches.size > 0);
+  });
+}
+window.addEventListener('blur', () => {
+  altHeld = false;
+  if (drag) finishDrag({ pointerId: drag.id }, true);
+});
+
+renderGrid();
+save();
+render();

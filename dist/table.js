@@ -208,6 +208,25 @@ function tablePoint(clientX, clientY) {
   };
 }
 
+function selectionDropPoint(clientX, clientY, card) {
+  const board = $('board');
+  const bounds = board.getBoundingClientRect();
+  const room = $('room').getBoundingClientRect();
+  const handTop = $('hand').getBoundingClientRect().top;
+  const left = bounds.left + board.clientLeft;
+  const top = bounds.top + board.clientTop;
+  const halfWidth = card.offsetWidth / 2;
+  const halfHeight = card.offsetHeight / 2;
+  const x = clamp(clientX, Math.max(left, room.left) + halfWidth,
+    Math.min(left + board.clientWidth, room.right) - halfWidth);
+  const y = clamp(clientY, Math.max(top, room.top) + halfHeight,
+    Math.min(top + board.clientHeight, handTop - 6) - halfHeight);
+  return {
+    x: (x - left) / board.clientWidth * 100,
+    y: (y - top) / board.clientHeight * 100
+  };
+}
+
 function dropTarget(node) {
   const hand = node?.closest('#hand');
   if (hand) return { element: hand, kind: 'hand', card: node.closest('[data-card-id]')?.dataset.cardId };
@@ -246,11 +265,11 @@ function stackSelection(point, reverse) {
   const originalPile = selection.length === 1 ? sources[0].pile : null;
 
   if (originalPile) {
-    if (reverse && sources.length > 1) {
-      change('Pile order reversed.', () => { originalPile.cards.reverse(); });
-    }
+    change(message, () => {
+      Object.assign(originalPile, point);
+      if (reverse) originalPile.cards.reverse();
+    });
     selectPile(originalPile);
-    announce(message);
     return;
   }
 
@@ -460,10 +479,7 @@ function finishDrag(event, cancelled) {
   setTimeout(() => { suppressClick = false; }, 0);
   if (current.marquee) {
     if (selection.length) {
-      const handTop = $('hand').getBoundingClientRect().top;
-      const cardHalfHeight = selection[0].element.offsetHeight / 2;
-      const y = Math.min(event.clientY, handTop - cardHalfHeight - 6);
-      stackSelection(tablePoint(event.clientX, y), flip);
+      stackSelection(selectionDropPoint(event.clientX, event.clientY, selection[0].element), flip);
     }
     return;
   }

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#142820">
+<title>Open Deck — Free-play tabletop</title>
+<meta name="description" content="A free-play tabletop for a deck of cards.">
+<link rel="stylesheet" href="table.css?v=4">
+<script src="table.js?v=6" defer></script>
+</head>
+<body>
+<main id="room" aria-label="Open Deck">
+  <div class="rail" aria-hidden="true"></div>
+  <section class="board" id="board" aria-label="Tabletop">
+    <div class="inlay" aria-hidden="true"></div>
+    <div class="table-mark" aria-hidden="true">♠</div>
+    <div id="grid" class="felt-grid" aria-hidden="true"></div>
+    <button class="seat north" id="north"></button>
+    <div class="piles" id="piles"></div>
+    <div id="moved-piles"></div>
+    <div id="loose"></div>
+  </section>
+  <header class="top">
+    <div class="brand"><span aria-hidden="true">♠</span> Open Deck</div>
+    <div class="utilities">
+      <button class="icon" id="undo" aria-label="Undo last action" title="Undo last action">↶</button>
+      <button class="icon" id="help" aria-label="How to play" title="How to play">?</button>
+    </div>
+  </header>
+  <section class="hand" id="hand" aria-label="Current hand">
+    <div id="hand-cards" class="hand-cards"></div>
+    <div class="hand-meta">
+      <button class="seat south" id="south"></button>
+    </div>
+  </section>
+  <p id="hint" class="hint">Drag empty felt to select · Alt on drop to flip</p>
+  <div id="status" class="sr-only" role="status"></div>
+</main>
+<dialog id="dialog" aria-labelledby="dialog-title"><form method="dialog">
+  <div class="dialog-head"><h2 id="dialog-title">Around the table</h2><button class="button simple" aria-label="Close">✕</button></div>
+  <div id="dialog-body"><ol>
+    <li>Drag the top card of a pile into your hand to draw it. Drop a card on the other seat to pass or deal it there.</li>
+    <li>Drop a card on empty felt to leave it there. Drop on another card or stack to build a pile. Use grid coordinates to refer to piles.</li>
+    <li>Drag a rectangle from empty felt. On release, overlapping cards and piles form one selected pile at the first selected spot on the felt. Drag the highlighted pile to move it. The first card you sweep over goes on the bottom. Hold Alt as you release the rectangle to reverse the order.</li>
+    <li>Hold Alt when you release a card on the felt to flip it. On touch screens, hold a second finger on the felt as you release the dragging finger.</li>
+    <li>Drag within your hand to reorder it. Tap a seat to switch hands on this device.</li>
+  </ol></div>
+  <div class="dialog-actions"><button class="button primary">Got it</button></div>
+</form></dialog>
+</body>
+</html>

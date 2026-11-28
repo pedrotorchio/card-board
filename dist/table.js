@@ -242,8 +242,6 @@ function selectPile(pile) {
 function stackSelection(point, reverse) {
   if (!selection.length) return;
   const sources = selection.flatMap(object => object.cards);
-  const firstOnFelt = sources.find(source => !source.inHand);
-  const anchor = firstOnFelt?.pile ?? firstOnFelt?.card ?? point;
   const message = cardCount(sources.length) + ' stacked and selected.';
   const originalPile = selection.length === 1 ? sources[0].pile : null;
 
@@ -260,7 +258,7 @@ function stackSelection(point, reverse) {
     id: card.id, rank: card.rank, suit: card.suit, up: card.up
   }));
   if (!reverse) cards.reverse();
-  const pile = { id: crypto.randomUUID(), x: anchor.x, y: anchor.y, cards };
+  const pile = { id: crypto.randomUUID(), ...point, cards };
   change(message, () => {
     removeSources(sources, new Set(cards.map(card => card.id)));
     state.piles = state.piles.filter(item => item.cards.length);

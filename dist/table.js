@@ -287,8 +287,8 @@ function moveCards(sources, destination, point, flip) {
     id: card.id, rank: card.rank, suit: card.suit,
     up: recipient ? true : (inHand || card.up) !== flip
   }));
-  // Selections are bottom-first. Table piles are stored top-first.
-  const stack = [...cards].reverse();
+  // Selections are bottom-first. Turning a stack over makes its bottom card the new top.
+  const stack = flip ? cards : [...cards].reverse();
   change(recipient ? 'Moved ' + cardCount(cards.length) + ' to ' + playerName(recipient) + '.' : 'Placed ' + cardCount(cards.length) + ' on the table.', () => {
     removeSources(sources, ids);
 
@@ -375,7 +375,7 @@ function updateGhost(flip) {
     updateMarquee(drag.endX, drag.endY, flip);
     return;
   }
-  const { card, inHand } = drag.sources.at(-1);
+  const { card, inHand } = flip ? drag.sources[0] : drag.sources.at(-1);
   const visible = (inHand || card.up) !== flip;
   drag.ghost.className = cardStyle(card, visible) + ' drag-ghost';
   drag.ghost.classList.toggle('stack-ghost', drag.sources.length > 1);

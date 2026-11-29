@@ -6,8 +6,8 @@
 <meta name="theme-color" content="#142820">
 <title>Open Deck — Free-play tabletop</title>
 <meta name="description" content="A free-play tabletop for a deck of cards.">
-<link rel="stylesheet" href="table.css?v=9">
-<script src="table.js?v=15" defer></script>
+<link rel="stylesheet" href="table.css?v=12">
+<script src="table.js?v=18" defer></script>
 </head>
 <body>
 <main id="room" aria-label="Open Deck">
@@ -19,6 +19,10 @@
     <div class="north" id="north-player">
       <button class="seat" id="north" type="button"></button>
       <div class="north-hand" id="north-hand" aria-hidden="true" hidden></div>
+    </div>
+    <div class="shuffler" id="shuffler" role="group" aria-label="Card shuffler. Drop cards into the slot.">
+      <img class="shuffler-image" src="card-shuffler-slot.webp" width="360" height="240" alt="" draggable="false">
+      <span>Shuffle</span>
     </div>
     <div class="piles" id="piles"></div>
     <div id="moved-piles"></div>
@@ -47,6 +51,7 @@
   <div id="dialog-body"><ol>
     <li>Drag the top card of a pile into your hand to draw it. Drop a card on the other seat to pass or deal it there.</li>
     <li>Drop a card on empty felt to leave it there. Drop on another card or stack to build a pile. Use grid coordinates to refer to piles.</li>
+    <li>Drop a pile or multi-card selection into the shuffler. It returns a selected, face-down pile in front of the machine.</li>
     <li>Cards dragged from your hand land face-down. Hold Alt, or tap then quickly drag on touch screens, to play them face-up.</li>
     <li>Drag a rectangle from empty felt to select cards and piles. A single card or pile stays in place. Multiple items stack where you release the rectangle. Drag the highlighted card or pile to move it. The first card you sweep over goes on the bottom. Hold Alt as you release the rectangle to reverse the order.</li>
     <li>Alt-click a card on the table to flip it in place, including the top card of a pile. Hold Alt when you drop a card or pile to turn it over. A flipped pile reverses its card order. On touch screens, hold a second finger on the felt as you release the dragging finger.</li>

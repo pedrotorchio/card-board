@@ -60,6 +60,37 @@ h2, p { margin: 0; }
   pointer-events: none;
 }
 .table-mark { position: absolute; top: 49%; left: 50%; transform: translate(-50%, -50%); font: clamp(155px, 24vw, 355px)/1 Georgia, serif; color: #d4c9950d; pointer-events: none; }
+.shuffler {
+  position: absolute;
+  top: 30%;
+  right: 14%;
+  z-index: 6;
+  width: clamp(80px, 12vw, 142px);
+  display: grid;
+  border-radius: 9px;
+  justify-items: center;
+  gap: 4px;
+  padding-bottom: 4px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 650;
+}
+.shuffler-image {
+  width: 100%;
+  height: auto;
+  display: block;
+  filter: drop-shadow(0 5px 3px #071710b3);
+}
+.shuffler span {
+  padding: 1px 7px;
+  border-radius: 8px;
+  background: #10261fe8;
+}
+.shuffler.drop-target {
+  outline: 2px solid #f5d38b;
+  outline-offset: 3px;
+  background: #f5d38b20;
+}
 .top { position: absolute; inset: 0 0 auto; height: 57px; display: flex; align-items: center; justify-content: space-between; padding-inline: clamp(14px, 3vw, 44px); }
 .brand { display: flex; align-items: center; gap: 10px; font: 25px/1 Georgia, serif; white-space: nowrap; }
 .brand span { font-size: 23px; color: var(--gold); }
@@ -159,6 +190,7 @@ dialog::backdrop { background: #0a160fba; }
 @media (max-height: 650px) {
   :root { --card-w: clamp(53px, 9vw, 72px); }
   .north { top: 8%; }
+  .shuffler { top: 12%; width: clamp(72px, 10vw, 96px); }
 }
 
 .board { touch-action: none; }
@@ -189,6 +221,7 @@ dialog::backdrop { background: #0a160fba; }
   height: var(--card-h);
 }
 .pile .card { transform: rotate(-2deg); }
+.pile:has(> .card.selected) { z-index: 6; }
 .reverse-order {
   position: absolute;
   left: calc(100% + 8px);

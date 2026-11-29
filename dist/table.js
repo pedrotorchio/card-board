@@ -16,7 +16,6 @@ let active = 'you';
 let history = [];
 let drag = null;
 let selection = [];
-let altHeld = false;
 let suppressClick = false;
 let lastTouchTap = null;
 const flipTouches = new Set();
@@ -140,7 +139,7 @@ function renderPile(pile) {
   const label = document.createElement('span');
   label.className = 'pile-label';
   label.textContent = cellName(pile) + ' · ' + pile.cards.length;
-  label.title = 'Draw a selection rectangle around the pile to move it whole';
+  label.title = 'Drag this label to move the whole pile';
   element.append(top, label);
   return element;
 }
@@ -260,6 +259,8 @@ function selectionDropPoint(clientX, clientY, card) {
 function dropTarget(node) {
   const cancel = node?.closest('#cancel-drag');
   if (cancel) return { element: cancel, kind: 'cancel' };
+  const shuffler = node?.closest('#shuffler');
+  if (shuffler) return { element: shuffler, kind: 'shuffle' };
   const hand = node?.closest('#hand');
   if (hand) return { element: hand, kind: 'hand', card: node.closest('[data-card-id]')?.dataset.cardId };
   const seat = node?.closest('#north-player');
@@ -306,14 +307,7 @@ function selectPile(pile, showReverse = false) {
   pileElement.append(button);
 }
 
-function stackSelection(point, reverse, showReverse) {
-  const sources = selection.flatMap(object => object.cards);
-  const message = cardCount(sources.length) + ' stacked and selected.';
-
-  const cards = sources.map(({ card, inHand }) => ({
-    id: card.id, rank: card.rank, suit: card.suit, up: !inHand && card.up
-  }));
-  if (!reverse) cards.reverse();
+function replaceSourcesWithPile(sources, cards, point, message, showReverse) {
   const pile = { id: crypto.randomUUID(), ...point, cards };
   change(message, () => {
     removeSources(sources, new Set(cards.map(card => card.id)));
@@ -321,6 +315,32 @@ function stackSelection(point, reverse, showReverse) {
     state.piles.push(pile);
   });
   selectPile(pile, showReverse);
+}
+
+function cardsForPile(sources, faceDown = false) {
+  return sources.map(({ card, inHand }) => ({
+    id: card.id, rank: card.rank, suit: card.suit, up: !faceDown && !inHand && card.up
+  }));
+}
+
+function stackSelection(point, reverse, showReverse) {
+  const sources = selection.flatMap(object => object.cards);
+  const cards = cardsForPile(sources);
+  if (!reverse) cards.reverse();
+  replaceSourcesWithPile(sources, cards, point, cardCount(cards.length) + ' stacked and selected.', showReverse);
+}
+
+function shuffleSources(sources, cardElement, showReverse) {
+  if (sources.length < 2) {
+    announce('Drop at least two cards to shuffle.');
+    return;
+  }
+  const machine = $('shuffler').getBoundingClientRect();
+  const point = selectionDropPoint(machine.left + machine.width / 2,
+    machine.bottom + cardElement.offsetHeight / 2 + 8, cardElement);
+  const cards = shuffled(cardsForPile(sources, true));
+  clearSelection();
+  replaceSourcesWithPile(sources, cards, point, 'Shuffled ' + cardCount(cards.length) + '.', showReverse);
 }
 
 function flipCard(card) {
@@ -334,7 +354,8 @@ function flipTableCard(card, pile) {
 }
 
 function faceUpOnTable({ card, inHand }, flip) {
-  return inHand ? Boolean(flip) : card.up !== Boolean(flip);
+  const faceUp = !inHand && Boolean(card.up);
+  return flip ? !faceUp : faceUp;
 }
 
 function moveCards(sources, destination, point, flip) {
@@ -477,7 +498,7 @@ $('room').addEventListener('pointerdown', event => {
   const touch = event.pointerType === 'touch';
   const origin = { id: event.pointerId, x: event.clientX, y: event.clientY, touch, startedAt: event.timeStamp };
   if (!object) {
-    if (!event.target.closest('#board, #hand-cards') || event.target.closest('button, #north-player')) return;
+    if (!event.target.closest('#board, #hand-cards') || event.target.closest('button, #north-player, #shuffler')) return;
     clearSelection();
     drag = { ...origin, marquee: true, objects: tableObjects(), entered: [] };
     return;
@@ -491,15 +512,16 @@ $('room').addEventListener('pointerdown', event => {
   const tappedCard = { card, pile, inHand };
   const touchFlip = touch && firstTap?.card === card && event.timeStamp - firstTap.time <= tapInterval;
   const selected = selection.some(item => item.element === cardElement);
+  const pileHandle = pile && event.target.closest('.pile-label');
   if (!selected) clearSelection();
-  const sourceElements = selected ? selection.map(item => item.element) : pile ? [] : [cardElement];
+  const sourceElements = selected ? selection.map(item => item.element) : !pile || pileHandle ? [cardElement] : [];
   drag = { ...origin, touchFlip, tappedCard,
-    sources: selected ? selection.flatMap(item => item.cards) : [tappedCard],
+    sources: selected ? selection.flatMap(item => item.cards) : pileHandle ? pileSources(pile) : [tappedCard],
     sourceElements };
 });
 
-function shouldFlip(event) {
-  return drag.touchFlip || event.altKey || altHeld || flipTouches.size > 0;
+function shouldFlip(altKey) {
+  return drag.touchFlip || Boolean(altKey) || flipTouches.size > 0;
 }
 
 for (const type of ['selectstart', 'dragstart']) {
@@ -526,10 +548,17 @@ document.addEventListener('pointermove', event => {
   }
   drag.endX = event.clientX;
   drag.endY = event.clientY;
-  updateGhost(shouldFlip(event));
+  updateGhost(shouldFlip(event.altKey));
   drag.target?.classList.remove('drop-target');
   const target = dropTarget(document.elementFromPoint(event.clientX, event.clientY));
-  drag.target = (drag.marquee ? target?.kind === 'cancel' : target?.kind !== 'felt') ? target?.element : null;
+  const cardTotal = drag.marquee
+    ? selection.reduce((count, item) => count + item.cards.length, 0)
+    : drag.sources.length;
+  if (target?.kind === 'shuffle') {
+    drag.target = cardTotal > 1 ? target.element : null;
+  } else {
+    drag.target = target && (drag.marquee ? target.kind === 'cancel' : target.kind !== 'felt') ? target.element : null;
+  }
   drag.target?.classList.add('drop-target');
   if (drag.marquee) return;
   const room = $('room').getBoundingClientRect();
@@ -538,10 +567,10 @@ document.addEventListener('pointermove', event => {
 });
 
 function finishDrag(event, cancelled) {
-  if (flipTouches.delete(event.pointerId) && drag?.ghost) updateGhost(shouldFlip(event));
+  if (flipTouches.delete(event.pointerId) && drag?.ghost) updateGhost(shouldFlip(event.altKey));
   if (event.pointerId !== drag?.id) return;
   const current = drag;
-  const flip = shouldFlip(event);
+  const flip = shouldFlip(event.altKey);
   const target = current.ghost && !cancelled
     ? dropTarget(document.elementFromPoint(event.clientX, event.clientY))
     : null;
@@ -576,6 +605,12 @@ function finishDrag(event, cancelled) {
   if (releasedOnCancel) {
     if (current.marquee) clearSelection();
     announce('Drag cancelled.');
+    return;
+  }
+  if (target?.kind === 'shuffle') {
+    const sources = current.marquee ? selection.flatMap(item => item.cards) : current.sources;
+    const cardElement = current.marquee ? selection[0]?.element : current.sourceElements[0];
+    shuffleSources(sources, cardElement, current.touch);
     return;
   }
   if (current.marquee) {
@@ -617,14 +652,12 @@ for (const type of ['keydown', 'keyup']) {
   document.addEventListener(type, event => {
     if (event.key === 'Escape' && type === 'keydown' && !drag) clearSelection();
     if (event.key !== 'Alt') return;
-    altHeld = type === 'keydown';
     if (!drag) return;
     event.preventDefault();
-    if (drag.ghost) updateGhost(shouldFlip(event));
+    if (drag.ghost) updateGhost(shouldFlip(type === 'keydown'));
   });
 }
 window.addEventListener('blur', () => {
-  altHeld = false;
   lastTouchTap = null;
   if (drag) finishDrag({ pointerId: drag.id }, true);
 });

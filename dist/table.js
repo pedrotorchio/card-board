@@ -78,9 +78,9 @@ function otherSeat() { return active === 'you' ? 'guest' : 'you'; }
 function cardCount(count) { return count + (count === 1 ? ' card' : ' cards'); }
 
 function cardFace(card, visible) {
+  if (!visible) return '<span class="symbol" aria-hidden="true">✦</span>';
   const rank = card.rank;
   const suit = card.suit;
-  if (!visible) return '<span class="symbol" aria-hidden="true">✦</span>';
   const corner = '<span>' + rank + '</span><span>' + suit + '</span>';
   return '<span class="corner" aria-hidden="true">' + corner + '</span><span class="symbol" aria-hidden="true">' + suit + '</span><span class="corner end" aria-hidden="true">' + corner + '</span>';
 }
@@ -145,6 +145,22 @@ function renderPile(pile) {
   return element;
 }
 
+function renderOtherHand(count) {
+  const fan = $('north-hand');
+  const visibleCount = Math.min(count, 6);
+  const backs = Array.from({ length: visibleCount }, (_, index) => {
+    const back = document.createElement('span');
+    const angle = (index - (visibleCount - 1) / 2) * 9;
+    back.className = 'card back';
+    back.style.setProperty('--fan-angle', angle + 'deg');
+    back.style.setProperty('--fan-dip', Math.abs(angle) * 0.2 + 'px');
+    back.innerHTML = cardFace(null, false);
+    return back;
+  });
+  fan.replaceChildren(...backs);
+  fan.hidden = visibleCount === 0;
+}
+
 function render() {
   const hand = state.hands[active];
   const other = otherSeat();
@@ -154,6 +170,7 @@ function render() {
     $(position).innerHTML = '<span class="avatar" aria-hidden="true">' + seat.initial + '</span>' + seat.name + '<small>' + count + '</small>';
     $(position).setAttribute('aria-label', seat.name + ', ' + count + '. Switch seats');
   }
+  renderOtherHand(state.hands[other].length);
   $('piles').replaceChildren(...state.piles.map(renderPile));
   $('loose').replaceChildren(...state.loose.map((card, index) => renderCard(card, 'felt', index)));
   const handCards = $('hand-cards');
@@ -245,7 +262,7 @@ function dropTarget(node) {
   if (cancel) return { element: cancel, kind: 'cancel' };
   const hand = node?.closest('#hand');
   if (hand) return { element: hand, kind: 'hand', card: node.closest('[data-card-id]')?.dataset.cardId };
-  const seat = node?.closest('#north');
+  const seat = node?.closest('#north-player');
   if (seat) return { element: seat, kind: 'guest' };
   const pile = node?.closest('[data-pile-id]');
   if (pile) return { element: pile, kind: 'pile', id: pile.dataset.pileId };
@@ -460,7 +477,7 @@ $('room').addEventListener('pointerdown', event => {
   const touch = event.pointerType === 'touch';
   const origin = { id: event.pointerId, x: event.clientX, y: event.clientY, touch, startedAt: event.timeStamp };
   if (!object) {
-    if (!event.target.closest('#board, #hand-cards') || event.target.closest('button')) return;
+    if (!event.target.closest('#board, #hand-cards') || event.target.closest('button, #north-player')) return;
     clearSelection();
     drag = { ...origin, marquee: true, objects: tableObjects(), entered: [] };
     return;

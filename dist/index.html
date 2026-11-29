@@ -6,8 +6,8 @@
 <meta name="theme-color" content="#142820">
 <title>Open Deck — Free-play tabletop</title>
 <meta name="description" content="A free-play tabletop for a deck of cards.">
-<link rel="stylesheet" href="table.css?v=8">
-<script src="table.js?v=14" defer></script>
+<link rel="stylesheet" href="table.css?v=9">
+<script src="table.js?v=15" defer></script>
 </head>
 <body>
 <main id="room" aria-label="Open Deck">
@@ -16,7 +16,10 @@
     <div class="inlay" aria-hidden="true"></div>
     <div class="table-mark" aria-hidden="true">♠</div>
     <div id="grid" class="felt-grid" aria-hidden="true"></div>
-    <button class="seat north" id="north"></button>
+    <div class="north" id="north-player">
+      <button class="seat" id="north" type="button"></button>
+      <div class="north-hand" id="north-hand" aria-hidden="true" hidden></div>
+    </div>
     <div class="piles" id="piles"></div>
     <div id="moved-piles"></div>
     <div id="loose"></div>
